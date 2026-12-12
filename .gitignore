@@ -1,3 +1,6 @@
 data/
 .env
 data-backup-v1/
+backups/
+*.tar.gz
+*.zip
