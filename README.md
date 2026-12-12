@@ -1,12 +1,117 @@
-# Homelab
+# Homelab: Debian 13 on a Sony VAIO
 
-Debian 13 server on a Sony VAIO laptop, managed over SSH.
+A small home server built on an old laptop to learn Linux administration, networking and security. It runs headless (no desktop) and is managed over SSH. It blocks ads for the whole house with Pi-hole, monitors itself with Uptime Kuma, and is backed up with a tested script.
 
-## Services
-- Uptime Kuma (monitoring)
-- Pi-hole (network ad blocking)
+Everything here was installed, broken, debugged and fixed by hand. The "Problems I hit" section is the most useful part.
+
+## What it runs
+
+| Service | How it runs | What it does |
+|---|---|---|
+| Pi-hole v6 | Installed on the host | DNS ad blocking, and DHCP for the home network |
+| Uptime Kuma v2 | Docker Compose (`uptime-kuma/`) | Monitoring dashboard (router, the server, Pi-hole DNS) |
+
+## Hardware and network
+
+- Sony VAIO laptop, reused instead of buying new hardware
+- Debian 13, minimal install: SSH server and standard utilities only
+- Wired Ethernet with a static address set in `/etc/network/interfaces`. Wi-Fi is switched off, because DNS for the whole house should not depend on a wireless link.
+- The ISP router's DHCP server for the home network is switched off. Pi-hole hands out addresses and tells devices to use Pi-hole for DNS. The guest network is separate and does not use Pi-hole.
+- Pi-hole forwards to Cloudflare and Quad9, and answers local requests only.
 
 ## Security
-- SSH keys only
-- ufw firewall, LAN only
-- Automatic security updates
+
+- SSH key login only. Password login is disabled in `sshd_config`, and I tested that a password attempt is refused.
+- Firewall (`ufw`): deny all incoming by default. SSH, Kuma, Pi-hole DNS and the admin page are allowed from my home network only. Port 67/udp is open on the Ethernet port because Pi-hole serves DHCP.
+- Automatic security updates with `unattended-upgrades`, confirmed with a dry run and the systemd timers. It does not reboot by itself, so I check for a pending reboot.
+- Secrets stay out of the repo. `.gitignore` excludes Kuma's `data/` folder, `.env`, and backup archives, and I check `git ls-files` before every push.
+- `scripts/diagnose-and-fix.sh` reads the logs for logins from unknown addresses or keys, failed SSH attempts, and traffic the firewall blocked.
+
+Known limit: Docker publishes container ports by editing the firewall itself, so `ufw` does not fully control them. My LAN-only rules are fine for now, but it is worth knowing.
+
+## If the VAIO goes down
+
+Because the VAIO is the only DHCP server on the home network, everything depends on it.
+
+**What I would see:** websites stop loading although Wi-Fi shows connected, and new devices cannot join. Devices that already have an address keep it until their lease runs out (24 hours by default), but their DNS server is dead.
+
+**What I would do:**
+1. Check the VAIO: power, cable, lights.
+2. If it cannot be fixed quickly, log in to the router at its LAN address and switch the home network's DHCP server on. If my PC has lost its address, set one by hand (for example `192.168.1.50`, mask `255.255.255.0`, gateway `192.168.1.1`).
+3. For one device, setting DNS by hand to `1.1.1.1` gets it online straight away.
+4. When the VAIO is back, switch the router's DHCP off again. Two DHCP servers on one network clash.
+
+## Problems I hit
+
+Each one: what I saw, the cause, the fix, what I learned.
+
+**1. Boot flooded with `radeon` errors.**
+The old `radeon` driver failed on the laptop's discrete AMD card, spamming the screen. Fixed by blacklisting it in `/etc/modprobe.d/` and rebuilding the initramfs. *Lesson:* a `sed` command I used to add `nomodeset` had a typo (`-` instead of `_`) and silently did nothing. The fix still worked because of the blacklist, but I only found out later by reading the shell history. Check that a command actually changed something.
+
+**2. Locked out of my own login.**
+Recovered by editing the boot entry in GRUB (`init=/bin/bash`), remounting the disk read-write and resetting the password. *Lesson:* anyone with physical access and no disk encryption can do this, so physical security matters.
+
+**3. SSH was refused to `127.0.1.1`.**
+`hostname -i` returned the loopback address, which only points back at the same machine. `hostname -I` gave the real LAN address. *Lesson:* loopback versus network addresses.
+
+**4. Docker said "permission denied".**
+I had added my user to the `docker` group, but group changes only apply to new login sessions. Logging out and back in fixed it. The server's own console kept the old session, so SSH worked while the console did not.
+
+**5. Uptime Kuma warned it was outdated.**
+I had pinned the `:1` image tag, which is no longer maintained. I backed up the data folder, changed the tag to `:2`, and ran `docker-compose pull` then `up -d`. *Lesson:* `pull` only downloads an image. The container is not replaced until `up -d`, and the container ID changing is the proof. Data survived because it lives in a volume on the host.
+
+**6. Whole-house DNS stopped working when I pointed the router at Pi-hole.**
+Websites failed everywhere. The firewall log (`journalctl -k`, `UFW BLOCK` lines) showed DNS queries to port 53 being dropped. They arrived from the router's own internet address, not from a home address, and my rule only allowed my home network. The blocks stopped once devices got their DNS from Pi-hole directly through its DHCP, with the router's home DHCP switched off. *Lesson:* read the firewall logs before changing a network-wide setting.
+
+**7. Wired link dropped several times, and the Ethernet port was down after install.**
+Debian only configured the interface it was installed over, so Ethernet had to be added to `/etc/network/interfaces` by hand. The link also flapped several times soon after, and was stable afterwards (one drop in 16 hours). I did not isolate the cause; a loose cable or port is my best guess.
+
+**8. Commands failing for dull reasons.**
+Multi-line pastes splitting into broken commands, and running Linux commands in Windows PowerShell (or the reverse). *Lesson:* read the prompt before pressing Enter. `PS C:\...>` is Windows, `user@host:~$` is the server.
+
+## Power
+
+I wrote `scripts/idle-power.sh` to apply low-risk idle settings with a prompt before each change, and an `--undo` option. Applied at boot by a small systemd service:
+
+- Console screen blanking after 60 seconds
+- Wi-Fi and Bluetooth switched off with `rfkill`
+- Audio chip power saving
+
+What did **not** help: allowing the discrete AMD graphics card to runtime-suspend. Its status stayed `active`, so I removed that line instead of keeping a setting that does nothing. I did not measure wattage, so I make no claim about savings. Untested idea: the BIOS may allow disabling the discrete GPU, which is probably the largest remaining saving.
+
+I deliberately did not use `powertop --auto-tune`, PCIe power saving or sleep. They can cause dropped links, and sleep would take DNS offline.
+
+## Backups
+
+`scripts/backup-homelab.sh` saves the compose files, Kuma's data (stopping it for a few seconds so the database copies cleanly), a Pi-hole export (Teleporter), and key config files. It never saves private SSH keys, and keeps the 7 newest archives. `--verify` unpacks an archive into a temporary folder and checks the contents, including a SQLite integrity check on Kuma's database. I copy backups to my PC, because a backup that only lives on the server is lost with the server.
+
+Archives contain password hashes and device names, so they are never committed.
+
+## Scripts
+
+| Script | Purpose |
+|---|---|
+| `test-homelab.sh` | Read-only pass/fail check of the whole setup |
+| `diagnose-and-fix.sh` | Finds network and firewall problems; offers one safe fix with a backup |
+| `network-report.sh` | Read-only snapshot of interfaces, DNS and firewall, secrets masked |
+| `idle-power.sh` | Optional idle power settings, with `--undo` |
+| `backup-homelab.sh` | Backup and test-restore check |
+
+All are run with `sudo bash <script>` on the server. Read a script before running it.
+
+## What I would improve
+
+- Run monitoring on a second machine. Kuma is on the VAIO, so it cannot alert me when the VAIO itself is down.
+- Do a full restore test: start a second Kuma on another port from a backup.
+- Schedule backups and keep an encrypted copy somewhere off the premises.
+- Lengthen the DHCP lease so a short outage is survivable.
+- Measure idle power with a wattmeter before and after each change.
+- Reverse proxy with friendly names; Tailscale for remote access.
+
+## How I built this
+
+I used an AI assistant (Claude) for guidance and to draft the scripts. I ran every command myself, read the output, and debugged what went wrong. The problems above are mine.
+
+## License
+
+MIT

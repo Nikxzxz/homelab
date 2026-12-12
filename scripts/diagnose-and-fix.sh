@@ -85,7 +85,7 @@ DHCP="$(pihole-FTL --config dhcp.active 2>/dev/null)"
 say "       Pi-hole DHCP server active: ${DHCP:-unknown}"
 if [ "$DHCP" = "true" ]; then
   find_ok "Pi-hole DHCP is ON, by design: it hands out addresses and DNS for the house"
-  say "       Note: the VAIO is now a single point of failure, and the router DHCP cannot be turned off, so keep the two address ranges from overlapping."
+  say "       Note: the router home DHCP switch should be OFF, so the VAIO is the ONLY DHCP server. If it is down, devices lose their address when their lease runs out."
   say "       Pi-hole DHCP settings:"
   pihole-FTL --config dhcp 2>/dev/null | sed 's/^/         /' | tee -a "$REPORT"
 else
@@ -195,9 +195,8 @@ if [ "$DHCP_RULES" -gt 0 ] && [ "$DHCP" != "true" ]; then
 else
   say "No automatic fixes were needed or safe to do."
   if [ "$DHCP" = "true" ]; then
-    say "Pi-hole DHCP is on, and turning it off is NOT done by this script: if the router"
-    say "DHCP range was shrunk to make room for it, turning it off would leave devices"
-    say "with no address. Check the router first (see the checklist below)."
+    say "Pi-hole DHCP is on and the router home DHCP is meant to be OFF. This script will not"
+    say "turn Pi-hole DHCP off: switch the router home DHCP ON first, or devices get no address."
   fi
 fi
 
@@ -205,11 +204,10 @@ fi
 say
 say "=== WHAT A SCRIPT CANNOT FIX (your checklist) ==="
 if [ "$DHCP" = "true" ]; then
-say "[ ] Router: find the HOME network DHCP pool (Settings, Internet or LAN pages) and confirm"
-say "    it does not cover 192.168.1.100-200 or 192.168.1.22. Send a screenshot."
-say "[ ] Router: count the connected devices. Any not in Pi-hole's lease list use the router instead."
-say "[ ] README: write a plan for when the VAIO is down (the house loses DNS and new addresses)."
-say "[ ] Router: reserve the VAIO Ethernet MAC ($(cat /sys/class/net/${ETH}/address 2>/dev/null)) if you can find the setting."
+say "[ ] Router: Settings > LAN. The HOME network DHCP Server switch should be OFF (Pi-hole does it)."
+say "[ ] README: write the VAIO-is-down plan. Recovery = switch the router home DHCP back ON."
+say "[ ] Consider a longer Pi-hole lease (for example 7 days) so a short outage is survivable."
+say "[ ] Know how to set a static address on your PC (for example 192.168.1.50, gateway 192.168.1.1)."
 else
 say "[ ] Router: Internet > DNS must be 45.90.28.118 and 45.90.30.118 (the old values),"
 say "    not the VAIO's address. Whole-house DNS through the Gigabox breaks the firewall rule."
