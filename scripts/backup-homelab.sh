@@ -6,6 +6,7 @@
 #
 # WHAT IT SAVES
 #   - ~/homelab (your compose files and Kuma's data/ folder; not data-backup-v1)
+#   - /opt/stacks and /opt/dockge (stacks created through Dockge, with their data)
 #   - a Pi-hole export (Teleporter): settings, blocklists, DHCP leases
 #   - key config files: network, SSH, firewall rules, lid and power settings
 # WHAT IT NEVER SAVES: your SSH private keys.
@@ -13,8 +14,9 @@
 # WARNING: the backup contains password hashes (Pi-hole, Kuma) and device names.
 # Keep it private. Never put it in GitHub or a shared folder.
 #
-# Kuma is stopped for a few seconds while its database is copied, so the copy is
-# consistent. It is started again automatically, even if something fails.
+# Every running container is stopped for a few seconds while the files are copied, so
+# the databases are consistent. They are started again automatically, even if
+# something fails. Pi-hole and Tailscale are not containers, so they keep running.
 
 if [ "$EUID" -ne 0 ]; then
   echo "Run with sudo:  sudo bash $0"
@@ -70,6 +72,11 @@ if [ "$1" = "--verify" ]; then
   else
     bad "No Pi-hole export in the backup"
   fi
+  if [ -d "$TMP/opt/stacks" ]; then
+    ok "Dockge stacks are in the backup ($(ls "$TMP/opt/stacks" | wc -l) stacks)"
+  else
+    echo "[NOTE] No /opt/stacks in the backup (fine if you do not use Dockge)."
+  fi
   [ -f "$TMP/etc/ssh/sshd_config" ] && ok "SSH config saved" || bad "SSH config missing"
   [ -f "$TMP/etc/ufw/user.rules" ] && ok "Firewall rules saved" || bad "Firewall rules missing"
 
@@ -86,13 +93,14 @@ chmod 700 "$DEST"
 OUT="$DEST/homelab-backup-$(date +%F-%H%M).tar.gz"
 TMP="$(mktemp -d)"
 
-KUMA_WAS_RUNNING=0
-restart_kuma() {
-  if [ "$KUMA_WAS_RUNNING" -eq 1 ]; then
-    docker start uptime-kuma >/dev/null 2>&1 && echo "Kuma started again."
+STOPPED=""
+restart_containers() {
+  if [ -n "$STOPPED" ]; then
+    docker start $STOPPED >/dev/null 2>&1 && echo "Started again: $STOPPED"
+    STOPPED=""
   fi
 }
-trap 'restart_kuma; rm -rf "$TMP"' EXIT
+trap 'restart_containers; rm -rf "$TMP"' EXIT
 
 echo "=== 1. Pi-hole export ==="
 ( cd "$TMP" && pihole-FTL --teleporter >/dev/null 2>&1 )
@@ -104,12 +112,12 @@ else
 fi
 
 echo
-echo "=== 2. Stop Kuma briefly ==="
-if docker ps --format '{{.Names}}' | grep -qx uptime-kuma; then
-  KUMA_WAS_RUNNING=1
-  docker stop uptime-kuma >/dev/null && echo "Kuma stopped."
+echo "=== 2. Stop the containers briefly ==="
+RUNNING="$(docker ps --format '{{.Names}}' 2>/dev/null | tr '\n' ' ')"
+if [ -n "$RUNNING" ]; then
+  docker stop $RUNNING >/dev/null && STOPPED="$RUNNING" && echo "Stopped: $RUNNING"
 else
-  echo "Kuma is not running, nothing to stop."
+  echo "No containers running, nothing to stop."
 fi
 
 echo
@@ -118,6 +126,8 @@ echo "=== 3. Build the archive ==="
 PATHS=""
 for p in \
   "$USER_HOME/homelab" \
+  /opt/stacks \
+  /opt/dockge \
   /etc/network/interfaces \
   /etc/ssh/sshd_config \
   /etc/systemd/logind.conf \
@@ -141,8 +151,7 @@ RC=$?
 
 echo
 echo "=== 4. Restart Kuma ==="
-restart_kuma
-KUMA_WAS_RUNNING=0
+restart_containers
 
 if [ "$RC" -ne 0 ]; then
   echo "[FAIL] Building the archive failed (exit code $RC)."

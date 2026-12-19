@@ -1,6 +1,6 @@
 # Homelab: Debian 13 on a Sony VAIO
 
-A small home server built on an old laptop to learn Linux administration, networking and security. It runs headless (no desktop) and is managed over SSH. It blocks ads for the whole house with Pi-hole, monitors itself with Uptime Kuma, and is backed up with a tested script.
+A small home server built on an old laptop to learn Linux administration, networking and security. It runs headless (no desktop) and is managed over SSH. It blocks ads for the whole house with Pi-hole, monitors itself with Uptime Kuma and Beszel, can be reached remotely through Tailscale, and is backed up with a tested script.
 
 Everything here was installed, broken, debugged and fixed by hand. The "Problems I hit" section is the most useful part.
 
@@ -9,7 +9,12 @@ Everything here was installed, broken, debugged and fixed by hand. The "Problems
 | Service | How it runs | What it does |
 |---|---|---|
 | Pi-hole v6 | Installed on the host | DNS ad blocking, and DHCP for the home network |
+| Tailscale | Installed on the host | Private VPN for reaching the server from outside the house, without opening ports on the router |
 | Uptime Kuma v2 | Docker Compose (`uptime-kuma/`) | Monitoring dashboard (router, the server, Pi-hole DNS) |
+| Dockge | Docker Compose (`/opt/dockge`) | Web page for managing compose stacks |
+| Homepage | Docker Compose (`/opt/stacks/get-homepage`) | Dashboard of my services |
+| Beszel | Docker Compose (`/opt/stacks/beszel`) | System monitoring (hub and agent) |
+| Nginx Proxy Manager | Docker Compose (`/opt/stacks/nginx-proxy-manager`) | Reverse proxy. Runs on ports 8080 and 4443 because Pi-hole already uses 80 and 443 |
 
 ## Hardware and network
 
@@ -18,16 +23,27 @@ Everything here was installed, broken, debugged and fixed by hand. The "Problems
 - Wired Ethernet with a static address set in `/etc/network/interfaces`. Wi-Fi is switched off, because DNS for the whole house should not depend on a wireless link.
 - The ISP router's DHCP server for the home network is switched off. Pi-hole hands out addresses and tells devices to use Pi-hole for DNS. The guest network is separate and does not use Pi-hole.
 - Pi-hole forwards to Cloudflare and Quad9, and answers local requests only.
+- The router has no port mappings and its exposed-host (DMZ) feature is off, so nothing from the internet reaches the server directly.
+
+## Remote access
+
+I installed Tailscale on the server from its apt repository and signed in with `tailscale up`. My own devices share a private network (a tailnet), so I can reach the server from outside the house without port forwarding.
+
+Tested: I opened the Kuma dashboard from my phone on mobile data, using the Tailscale address. That was before I bound the Docker apps to the home-network address (see Security), so those apps are no longer reachable over Tailscale. Services that run on the host, such as SSH, still are.
+
+I do not publish my Tailscale addresses, tailnet name or device names.
 
 ## Security
 
 - SSH key login only. Password login is disabled in `sshd_config`, and I tested that a password attempt is refused.
-- Firewall (`ufw`): deny all incoming by default. SSH, Kuma, Pi-hole DNS and the admin page are allowed from my home network only. Port 67/udp is open on the Ethernet port because Pi-hole serves DHCP.
+- Firewall (`ufw`): deny all incoming by default. SSH and Pi-hole (DNS and the admin page) are allowed from my home network only. Port 67/udp is open on the Ethernet port because Pi-hole serves DHCP.
+- Docker bypasses `ufw` for published ports, so each app's port is bound to the server's home-network address in its compose file (for example `192.168.1.22:5001:5001`). After the change, `docker ps` showed no port on `0.0.0.0`.
+- Dockge, Nginx Proxy Manager and Beszel require a login. Homepage has no login of its own, so I rely on it being reachable only from my home network.
+- Dockge and Homepage mount the Docker socket (Homepage read-only). That is effectively root-level access to the server, so who can reach them matters.
+- Tailscale adds its own firewall rules, and by default they accept traffic that arrives over the tailnet. So my `ufw` "home network only" rules do not limit devices on my tailnet for host services like SSH. Only my own devices are on it, and the Tailscale account sign-in is protected with 2-Step Verification on the Google account I sign in with.
 - Automatic security updates with `unattended-upgrades`, confirmed with a dry run and the systemd timers. It does not reboot by itself, so I check for a pending reboot.
 - Secrets stay out of the repo. `.gitignore` excludes Kuma's `data/` folder, `.env`, and backup archives, and I check `git ls-files` before every push.
 - `scripts/diagnose-and-fix.sh` reads the logs for logins from unknown addresses or keys, failed SSH attempts, and traffic the firewall blocked.
-
-Known limit: Docker publishes container ports by editing the firewall itself, so `ufw` does not fully control them. My LAN-only rules are fine for now, but it is worth knowing.
 
 ## If the VAIO goes down
 
@@ -69,6 +85,9 @@ Debian only configured the interface it was installed over, so Ethernet had to b
 **8. Commands failing for dull reasons.**
 Multi-line pastes splitting into broken commands, and running Linux commands in Windows PowerShell (or the reverse). *Lesson:* read the prompt before pressing Enter. `PS C:\...>` is Windows, `user@host:~$` is the server.
 
+**9. New apps were open on every network interface.**
+After adding Dockge, Homepage, Beszel and Nginx Proxy Manager, a script I wrote to inventory the server showed their ports listening on `0.0.0.0`, even though `ufw` had no rules for them. Docker edits the firewall itself, so `ufw` does not cover published ports. I bound each port to the server's home-network address in the compose files, using a script that backs up each file, restarts the stack, and rolls back if a container does not come back. *Lesson:* `ufw status` does not show what is really reachable. Check with `ss` or `docker ps`.
+
 ## Power
 
 I wrote `scripts/idle-power.sh` to apply low-risk idle settings with a prompt before each change, and an `--undo` option. Applied at boot by a small systemd service:
@@ -83,9 +102,9 @@ I deliberately did not use `powertop --auto-tune`, PCIe power saving or sleep. T
 
 ## Backups
 
-`scripts/backup-homelab.sh` saves the compose files, Kuma's data (stopping it for a few seconds so the database copies cleanly), a Pi-hole export (Teleporter), and key config files. It never saves private SSH keys, and keeps the 7 newest archives. `--verify` unpacks an archive into a temporary folder and checks the contents, including a SQLite integrity check on Kuma's database. I copy backups to my PC, because a backup that only lives on the server is lost with the server.
+`scripts/backup-homelab.sh` saves the compose files, the apps' data (stopping the containers for a few seconds so databases copy cleanly), a Pi-hole export (Teleporter), and key config files. It covers `~/homelab`, `/opt/stacks` and `/opt/dockge`. It never saves private SSH keys, and keeps the 7 newest archives. `--verify` unpacks an archive into a temporary folder and checks the contents, including a SQLite integrity check on Kuma's database. I copy backups to my PC, because a backup that only lives on the server is lost with the server.
 
-Archives contain password hashes and device names, so they are never committed.
+Archives contain password hashes and keys, so they are never committed.
 
 ## Scripts
 
@@ -94,6 +113,8 @@ Archives contain password hashes and device names, so they are never committed.
 | `test-homelab.sh` | Read-only pass/fail check of the whole setup |
 | `diagnose-and-fix.sh` | Finds network and firewall problems; offers one safe fix with a backup |
 | `network-report.sh` | Read-only snapshot of interfaces, DNS and firewall, secrets masked |
+| `inventory-check.sh` | Read-only list of everything added recently, compared with this README |
+| `harden-docker-ports.sh` | Binds published Docker ports to the home-network address; dry run first, with backup and rollback |
 | `idle-power.sh` | Optional idle power settings, with `--undo` |
 | `backup-homelab.sh` | Backup and test-restore check |
 
@@ -102,11 +123,23 @@ All are run with `sudo bash <script>` on the server. Read a script before runnin
 ## What I would improve
 
 - Run monitoring on a second machine. Kuma is on the VAIO, so it cannot alert me when the VAIO itself is down.
+- Pin the `latest` image tags (Homepage, Beszel, Nginx Proxy Manager) so upgrades are deliberate.
+- Reduce how much of the server Docker-socket apps can control.
+- Re-test remote access from outside the house after the port changes, and decide how to reach the Docker apps over Tailscale.
 - Do a full restore test: start a second Kuma on another port from a backup.
 - Schedule backups and keep an encrypted copy somewhere off the premises.
 - Lengthen the DHCP lease so a short outage is survivable.
 - Measure idle power with a wattmeter before and after each change.
-- Reverse proxy with friendly names; Tailscale for remote access.
+- Limit which tailnet devices can reach which ports (Tailscale access rules).
+
+## Change log
+
+- 2026-12-04: Installed Debian 13 headless, fixed the `radeon` boot errors, set up SSH keys, Docker and Uptime Kuma.
+- 2026-12-05: Added the firewall and automatic updates. Installed Pi-hole and worked out the DNS and DHCP design after the whole-house outage.
+- 2026-12-10: Added idle power settings.
+- 2026-12-11: Added backups with a verify step.
+- 2026-12-12: Added Tailscale for remote access, plus Dockge, Homepage, Beszel and Nginx Proxy Manager.
+- 2026-12-18: Bound all published Docker ports to the home-network address, and extended the backup to cover `/opt/stacks` and `/opt/dockge`.
 
 ## How I built this
 
