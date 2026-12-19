@@ -4,3 +4,6 @@ data-backup-v1/
 backups/
 *.tar.gz
 *.zip
+letsencrypt/
+*.save
+*.bak*
