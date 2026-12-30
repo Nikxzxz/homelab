@@ -9,12 +9,15 @@ Everything here was installed, broken, debugged and fixed by hand. The "Problems
 | Service | How it runs | What it does |
 |---|---|---|
 | Pi-hole v6 | Installed on the host | DNS ad blocking, and DHCP for the home network |
+| Unbound | Installed on the host (`127.0.0.1:5335`) | Local DNS-over-TLS forwarder (Quad9 / Cloudflare on port 853) with DNSSEC validation, used as Pi-hole's upstream |
 | Tailscale | Installed on the host | Private VPN for reaching the server from outside the house, without opening ports on the router |
 | Uptime Kuma v2 | Docker Compose (`uptime-kuma/docker-compose.yml`) | Monitoring dashboard (router, the server, Pi-hole DNS) |
 | Dockge | Docker Compose (`stacks/dockge/compose.yaml`, live at `/opt/dockge`) | Web page for managing compose stacks |
 | Homepage | Docker Compose (`stacks/get-homepage/compose.yaml`, live at `/opt/stacks/get-homepage`) | Dashboard of my services |
 | Beszel | Docker Compose (`stacks/beszel/compose.yaml`, live at `/opt/stacks/beszel`) | System monitoring (hub and agent) |
 | Nginx Proxy Manager | Docker Compose (`stacks/nginx-proxy-manager/compose.yaml`, live at `/opt/stacks/nginx-proxy-manager`) | Reverse proxy. Runs on ports 8080 and 4443 because Pi-hole already uses 80 and 443 |
+| PairDrop | Docker Compose (`stacks/pairdrop/compose.yaml`, live at `/opt/stacks/pairdrop`) | Local AirDrop-style file sharing between devices (port 3002) |
+| Vaultwarden | Docker Compose (`stacks/vaultwarden/compose.yaml`, live at `/opt/stacks/vaultwarden`) | Self-hosted Bitwarden-compatible password vault (port 8222, served over HTTPS via `tailscale serve`, signups disabled) |
 
 ## Hardware and network
 
@@ -22,7 +25,8 @@ Everything here was installed, broken, debugged and fixed by hand. The "Problems
 - Debian 13, minimal install: SSH server and standard utilities only
 - Wired Ethernet with a static address set in `/etc/network/interfaces`. Wi-Fi is switched off, because DNS for the whole house should not depend on a wireless link.
 - The ISP router's DHCP server for the home network is switched off. Pi-hole hands out addresses and tells devices to use Pi-hole for DNS. The guest network is separate and does not use Pi-hole.
-- Pi-hole forwards to Cloudflare and Quad9, and answers local requests only.
+- Pi-hole forwards to local Unbound (`127.0.0.1#5335`), which encrypts lookups via DNS-over-TLS to Quad9 and Cloudflare on port 853 with DNSSEC validation.
+- Pi-hole also holds local `*.home` DNS records (`dash.home`, `drop.home`, `vault.home`, `pihole.home`, `kuma.home`, `beszel.home`, `dockge.home`, `npm.home`) pointing to the server.
 - The router has no port mappings and its exposed-host (DMZ) feature is off, so nothing from the internet reaches the server directly.
 
 ## Remote access
@@ -88,6 +92,9 @@ Multi-line pastes splitting into broken commands, and running Linux commands in 
 **9. New apps were open on every network interface.**
 After adding Dockge, Homepage, Beszel and Nginx Proxy Manager, a script I wrote to inventory the server showed their ports listening on `0.0.0.0`, even though `ufw` had no rules for them. Docker edits the firewall itself, so `ufw` does not cover published ports. I bound each port to the server's home-network address in the compose files, using a script that backs up each file, restarts the stack, and rolls back if a container does not come back. *Lesson:* `ufw status` does not show what is really reachable. Check with `ss` or `docker ps`.
 
+**10. Outbound port 53 DNS was intercepted upstream.**
+After installing Unbound for recursive DNS, direct queries to root servers returned recursive answers (`ra` flag) and stripped DNSSEC keys, causing `SERVFAIL`. Port 853 was open, so switching Unbound to DNS-over-TLS (`forward-tls-upstream: yes` to Quad9 and Cloudflare) restored DNSSEC validation and encrypted all outgoing lookups.
+
 ## Power
 
 I wrote `scripts/idle-power.sh` to apply low-risk idle settings with a prompt before each change, and an `--undo` option. Applied at boot by a small systemd service:
@@ -95,6 +102,8 @@ I wrote `scripts/idle-power.sh` to apply low-risk idle settings with a prompt be
 - Console screen blanking after 60 seconds
 - Wi-Fi and Bluetooth switched off with `rfkill`
 - Audio chip power saving
+- Sony VAIO battery charge limit set to 80% (`/etc/tmpfiles.d/sony-battery-care.conf`)
+- CPU Turbo Boost disabled (`/etc/tmpfiles.d/no-turbo.conf`) — dropped idle CPU temperature by ~11 C
 
 What did **not** help: allowing the discrete AMD graphics card to runtime-suspend. Its status stayed `active`, so I removed that line instead of keeping a setting that does nothing. I did not measure wattage, so I make no claim about savings. Untested idea: the BIOS may allow disabling the discrete GPU, which is probably the largest remaining saving.
 
@@ -102,7 +111,7 @@ I deliberately did not use `powertop --auto-tune`, PCIe power saving or sleep. T
 
 ## Backups
 
-`scripts/backup-homelab.sh` saves the compose files, the apps' data (stopping the containers for a few seconds so databases copy cleanly), a Pi-hole export (Teleporter), and key config files. It covers `~/homelab`, `/opt/stacks` and `/opt/dockge`. It never saves private SSH keys, and keeps the 7 newest archives. `--verify` unpacks an archive into a temporary folder and checks the contents, including a SQLite integrity check on Kuma's database. I copy backups to my PC, because a backup that only lives on the server is lost with the server.
+`scripts/backup-homelab.sh` saves the compose files, the apps' data (stopping the containers for a few seconds so databases copy cleanly), a Pi-hole export (Teleporter), and key config files. It covers `~/homelab`, `/opt/stacks`, `/opt/dockge`, Unbound config, and Sony power/battery `tmpfiles.d` configs. Scheduled nightly at 04:00 via `/etc/cron.d/homelab-backup`. It never saves private SSH keys, and keeps the 7 newest archives. `--verify` unpacks an archive into a temporary folder and checks the contents, including a SQLite integrity check on Kuma's database. I copy backups to my PC, because a backup that only lives on the server is lost with the server.
 
 Archives contain password hashes and keys, so they are never committed.
 
@@ -140,6 +149,7 @@ All are run with `sudo bash <script>` on the server. Read a script before runnin
 - 2026-12-11: Added backups with a verify step.
 - 2026-12-12: Added Tailscale for remote access, plus Dockge, Homepage, Beszel and Nginx Proxy Manager.
 - 2026-12-18: Bound all published Docker ports to the home-network address, and extended the backup to cover `/opt/stacks` and `/opt/dockge`.
+- 2026-12-30: Updated Debian kernel, Tailscale and Pi-hole v6.7; added Unbound with DNS-over-TLS (Quad9/Cloudflare) and DNSSEC; capped VAIO battery at 80% and disabled CPU Turbo Boost; cleaned unused Docker images; added PairDrop and Vaultwarden (tailnet-only HTTPS via `tailscale serve`, signups disabled); configured Homepage dashboard, `*.home` local DNS records, and nightly 04:00 backups (including Unbound and `tmpfiles.d` configs).
 
 ## How I built this
 

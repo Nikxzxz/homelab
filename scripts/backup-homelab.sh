@@ -142,6 +142,9 @@ for p in \
   /etc/ufw/user6.rules \
   /usr/local/sbin/idle-power-apply.sh \
   /etc/systemd/system/idle-power.service \
+  /etc/unbound/unbound.conf.d/pi-hole.conf \
+  /etc/tmpfiles.d/sony-battery-care.conf \
+  /etc/tmpfiles.d/no-turbo.conf \
   "$USER_HOME/.ssh/authorized_keys"
 do
   [ -e "$p" ] && PATHS+=( "${p#/}" )

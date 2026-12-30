@@ -1,0 +1,13 @@
+services:
+  pairdrop:
+    image: lscr.io/linuxserver/pairdrop:latest
+    container_name: pairdrop
+    restart: unless-stopped
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Europe/Dublin
+      - RATE_LIMIT=false
+      - WS_FALLBACK=true
+    ports:
+      - "192.168.1.22:3002:3000"
