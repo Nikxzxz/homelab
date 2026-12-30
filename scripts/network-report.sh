@@ -10,7 +10,6 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 mask() {
-  # Hide anything that looks like a password or key.
   sed -E 's/((psk|passphrase|password|key)[[:space:]]*[=:]?[[:space:]]*).*/\1XXXX (hidden)/I; s/(wpa-[a-z-]*[[:space:]]+).*/\1XXXX (hidden)/I'
 }
 
@@ -81,7 +80,9 @@ ufw status verbose
 echo
 echo "--- 10. Live DNS tests from the VAIO ---"
 if command -v dig >/dev/null 2>&1; then
-  IP="$(hostname -I | awk '{print $1}')"
+  IFACE="$(ip route show default | awk '{print $5; exit}')"
+  IP="$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
+  [ -z "$IP" ] && IP="$(hostname -I | awk '{print $1}')"
   echo "google.com via $IP:      $(dig @"$IP" google.com +short +time=3 +tries=1 | head -1)"
   echo "doubleclick.net via $IP: $(dig @"$IP" doubleclick.net +short +time=3 +tries=1 | head -1)  (0.0.0.0 means blocked)"
 else

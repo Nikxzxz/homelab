@@ -18,6 +18,9 @@ USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)"
 REPO="$USER_HOME/homelab"
 README="$REPO/README.md"
 DAYS="${DAYS:-14}"
+case "$DAYS" in
+  ''|*[!0-9]*) echo "DAYS must be a whole number (got: '$DAYS')"; exit 1 ;;
+esac
 SINCE="$(date -d "-$DAYS days" +%F)"
 REPORT="$USER_HOME/inventory-$(date +%F-%H%M).txt"
 exec > >(tee "$REPORT") 2>&1
@@ -28,13 +31,10 @@ look() { echo "[LOOK] $1"; LOOKS=$((LOOKS + 1)); FLAGS="$FLAGS
   - $1"; }
 ok()   { echo "[ OK ] $1"; }
 
-# README text with everything except letters and digits removed, so that
-# "Uptime Kuma" in the README matches a container called uptime-kuma.
 README_FLAT=""
 [ -f "$README" ] && README_FLAT="$(tr 'A-Z' 'a-z' < "$README" | tr -cd 'a-z0-9')"
 flat() { echo "$1" | tr 'A-Z' 'a-z' | tr -cd 'a-z0-9'; }
 in_readme() {
-  # in_readme word... -> succeeds if any word appears in the README
   [ -z "$README_FLAT" ] && return 1
   for w in "$@"; do
     f="$(flat "$w")"
@@ -156,8 +156,8 @@ echo
 echo "== 6. Tailscale =="
 if command -v tailscale >/dev/null 2>&1; then
   echo "  Devices on the tailnet (addresses and account hidden):"
-  tailscale status 2>/dev/null | awk 'NF>=4 {print "     " $2, $4, $5}'
-  NDEV="$(tailscale status 2>/dev/null | awk 'NF>=4' | wc -l)"
+  tailscale status 2>/dev/null | awk 'NF>=4 && $1 ~ /^100\./ {print "     " $2, $4, $5}'
+  NDEV="$(tailscale status 2>/dev/null | awk 'NF>=4 && $1 ~ /^100\./' | wc -l)"
   [ "$NDEV" -gt 2 ] && look "$NDEV devices on the tailnet. Check each one is yours."
   in_readme tailscale || look "Tailscale is installed but not in the README"
 else
@@ -229,3 +229,4 @@ echo "NEXT: for everything you added, answer the five questions in your README:"
 echo "  what / why / how I checked it / what could go wrong / how to undo it."
 echo "Report saved to: $REPORT"
 echo "Read it before pasting: it lists IP addresses on your home network (fine) but no passwords."
+sleep 0.2

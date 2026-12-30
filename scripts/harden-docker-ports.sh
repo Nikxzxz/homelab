@@ -100,7 +100,7 @@ project_ok() {
 }
 
 restart_stack() {
-  local file="$1" proj="${CF_PROJECT[$1]}" dir="${CF_DIR[$1]}"
+  local file="$1" proj="${CF_PROJECT[$file]}" dir="${CF_DIR[$file]}"
   ( cd "$dir" && $DC -p "$proj" -f "$file" up -d ) >/dev/null 2>&1
 }
 

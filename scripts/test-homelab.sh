@@ -14,7 +14,9 @@ fi
 
 USER_NAME="${SUDO_USER:-niko}"
 USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)"
-SERVER_IP="$(hostname -I | awk '{print $1}')"
+IFACE="$(ip route show default | awk '{print $5; exit}')"
+SERVER_IP="$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)"
+[ -z "$SERVER_IP" ] && SERVER_IP="$(hostname -I | awk '{print $1}')"
 PASS=0
 FAIL=0
 WARN=0
@@ -23,14 +25,12 @@ ok()   { echo "[ OK ] $1"; PASS=$((PASS + 1)); }
 bad()  { echo "[FAIL] $1"; FAIL=$((FAIL + 1)); }
 warn() { echo "[WARN] $1"; WARN=$((WARN + 1)); }
 
-# check "description" command...   -> OK if the command succeeds, FAIL if not
 check() {
   local desc="$1"
   shift
   if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi
 }
 
-# soft "description" command...    -> OK if the command succeeds, WARN if not
 soft() {
   local desc="$1"
   shift
@@ -43,10 +43,10 @@ echo
 echo "== System =="
 check "Debian 13 (trixie)" grep -q 'trixie' /etc/os-release
 check "Disk usage under 90%" bash -c '[ "$(df --output=pcent / | tail -1 | tr -dc 0-9)" -lt 90 ]'
-check "Real LAN address (not 127.x)" bash -c "echo $SERVER_IP | grep -qv '^127\.'"
+check "Real LAN address (not 127.x)" bash -c "echo \"$SERVER_IP\" | grep -qv '^127\.'"
 soft  "Memory in use under 90%" bash -c '[ "$(free | awk "/Mem:/ {printf \"%d\", \$3/\$2*100}")" -lt 90 ]'
 echo "       uptime: $(uptime -p)"
-REBOOTS="$(last -x reboot 2>/dev/null | grep -c '^reboot')"
+REBOOTS="$(last -x reboot 2>/dev/null | grep -c '^reboot' || true)"
 echo "       boots recorded: $REBOOTS (many in a short time can mean power or hardware trouble)"
 if last -x shutdown 2>/dev/null | head -1 | grep -q shutdown; then
   echo "       last clean shutdown: $(last -x shutdown | head -1 | awk '{print $5,$6,$7,$8}')"
@@ -73,7 +73,7 @@ check "SSH service running" systemctl is-active --quiet ssh
 check "Password login is off" bash -c 'sshd -T | grep -q "^passwordauthentication no"'
 check "Key login is on" bash -c 'sshd -T | grep -q "^pubkeyauthentication yes"'
 check "authorized_keys exists and is not empty" test -s "$USER_HOME/.ssh/authorized_keys"
-check "authorized_keys permissions are 600" bash -c "[ \"\$(stat -c %a $USER_HOME/.ssh/authorized_keys)\" = 600 ]"
+check "authorized_keys permissions are 600" bash -c "[ \"\$(stat -c %a \"$USER_HOME/.ssh/authorized_keys\")\" = 600 ]"
 soft  "Root login over SSH is not allowed with a password" bash -c 'sshd -T | grep -Eq "^permitrootlogin (no|prohibit-password)"'
 
 echo
@@ -96,13 +96,13 @@ soft  "No reboot pending" bash -c '[ ! -f /var/run/reboot-required ]'
 
 echo
 echo "== Docker =="
-check "$USER_NAME is in the docker group" bash -c "id -nG $USER_NAME | grep -qw docker"
+check "$USER_NAME is in the docker group" bash -c "id -nG \"$USER_NAME\" | grep -qw docker"
 check "Docker service running" systemctl is-active --quiet docker
 check "uptime-kuma container is running" bash -c 'docker ps --format "{{.Names}}" | grep -qx uptime-kuma'
 check "uptime-kuma uses the :2 image" bash -c 'docker inspect -f "{{.Config.Image}}" uptime-kuma | grep -q ":2"'
 check "uptime-kuma is healthy" bash -c 'docker inspect -f "{{.State.Health.Status}}" uptime-kuma | grep -q healthy'
 check "uptime-kuma restarts automatically" bash -c 'docker inspect -f "{{.HostConfig.RestartPolicy.Name}}" uptime-kuma | grep -q unless-stopped'
-check "Kuma answers on port 3001" bash -c 'curl -s -o /dev/null -w "%{http_code}" http://localhost:3001 | grep -Eq "^(200|301|302)"'
+check "Kuma answers on port 3001" bash -c "curl -s -o /dev/null -w '%{http_code}' http://$SERVER_IP:3001 | grep -Eq '^(200|301|302)'"
 EXITED="$(docker ps -a --filter status=exited --format '{{.Names}}' | tr '\n' ' ')"
 if [ -n "$EXITED" ]; then
   warn "Stopped containers you could remove: $EXITED"

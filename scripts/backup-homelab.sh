@@ -67,7 +67,7 @@ if [ "$1" = "--verify" ]; then
     bad "Kuma database missing or empty"
   fi
 
-  if ls "$TMP"/pi-hole*teleporter*.zip >/dev/null 2>&1; then
+  if find "$TMP" -maxdepth 2 -type f -iname '*teleporter*.zip' -o -maxdepth 2 -type f -iname 'pi-hole*.zip' | grep -q .; then
     ok "Pi-hole export is in the backup"
   else
     bad "No Pi-hole export in the backup"
@@ -104,8 +104,13 @@ trap 'restart_containers; rm -rf "$TMP"' EXIT
 
 echo "=== 1. Pi-hole export ==="
 ( cd "$TMP" && pihole-FTL --teleporter >/dev/null 2>&1 )
-if ls "$TMP"/*.zip >/dev/null 2>&1; then
-  echo "Created: $(ls "$TMP"/*.zip | xargs -n1 basename)"
+shopt -s nullglob
+ZIPS=( "$TMP"/*.zip )
+shopt -u nullglob
+if [ "${#ZIPS[@]}" -gt 0 ]; then
+  for z in "${ZIPS[@]}"; do
+    echo "Created: $(basename "$z")"
+  done
 else
   echo "[WARN] Could not create the Pi-hole export from the command line."
   echo "       Do it by hand: open http://192.168.1.22/admin, then Settings, Teleporter, Export."
@@ -123,7 +128,7 @@ fi
 echo
 echo "=== 3. Build the archive ==="
 # Only include paths that exist. Paths are stored without the leading slash.
-PATHS=""
+PATHS=()
 for p in \
   "$USER_HOME/homelab" \
   /opt/stacks \
@@ -139,18 +144,20 @@ for p in \
   /etc/systemd/system/idle-power.service \
   "$USER_HOME/.ssh/authorized_keys"
 do
-  [ -e "$p" ] && PATHS="$PATHS ${p#/}"
+  [ -e "$p" ] && PATHS+=( "${p#/}" )
 done
 
-if ls "$TMP"/*.zip >/dev/null 2>&1; then
-  tar -czf "$OUT" --exclude="${USER_HOME#/}/homelab/data-backup-v1" -C / $PATHS -C "$TMP" $(cd "$TMP" && ls *.zip)
+if [ "${#ZIPS[@]}" -gt 0 ]; then
+  ZIP_NAMES=()
+  for z in "${ZIPS[@]}"; do ZIP_NAMES+=( "$(basename "$z")" ); done
+  tar -czf "$OUT" --exclude="${USER_HOME#/}/homelab/data-backup-v1" -C / "${PATHS[@]}" -C "$TMP" "${ZIP_NAMES[@]}"
 else
-  tar -czf "$OUT" --exclude="${USER_HOME#/}/homelab/data-backup-v1" -C / $PATHS
+  tar -czf "$OUT" --exclude="${USER_HOME#/}/homelab/data-backup-v1" -C / "${PATHS[@]}"
 fi
 RC=$?
 
 echo
-echo "=== 4. Restart Kuma ==="
+echo "=== 4. Restart stopped containers ==="
 restart_containers
 
 if [ "$RC" -ne 0 ]; then

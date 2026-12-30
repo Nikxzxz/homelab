@@ -10,11 +10,11 @@ Everything here was installed, broken, debugged and fixed by hand. The "Problems
 |---|---|---|
 | Pi-hole v6 | Installed on the host | DNS ad blocking, and DHCP for the home network |
 | Tailscale | Installed on the host | Private VPN for reaching the server from outside the house, without opening ports on the router |
-| Uptime Kuma v2 | Docker Compose (`uptime-kuma/`) | Monitoring dashboard (router, the server, Pi-hole DNS) |
-| Dockge | Docker Compose (`/opt/dockge`) | Web page for managing compose stacks |
-| Homepage | Docker Compose (`/opt/stacks/get-homepage`) | Dashboard of my services |
-| Beszel | Docker Compose (`/opt/stacks/beszel`) | System monitoring (hub and agent) |
-| Nginx Proxy Manager | Docker Compose (`/opt/stacks/nginx-proxy-manager`) | Reverse proxy. Runs on ports 8080 and 4443 because Pi-hole already uses 80 and 443 |
+| Uptime Kuma v2 | Docker Compose (`uptime-kuma/docker-compose.yml`) | Monitoring dashboard (router, the server, Pi-hole DNS) |
+| Dockge | Docker Compose (`stacks/dockge/compose.yaml`, live at `/opt/dockge`) | Web page for managing compose stacks |
+| Homepage | Docker Compose (`stacks/get-homepage/compose.yaml`, live at `/opt/stacks/get-homepage`) | Dashboard of my services |
+| Beszel | Docker Compose (`stacks/beszel/compose.yaml`, live at `/opt/stacks/beszel`) | System monitoring (hub and agent) |
+| Nginx Proxy Manager | Docker Compose (`stacks/nginx-proxy-manager/compose.yaml`, live at `/opt/stacks/nginx-proxy-manager`) | Reverse proxy. Runs on ports 8080 and 4443 because Pi-hole already uses 80 and 443 |
 
 ## Hardware and network
 
@@ -42,7 +42,7 @@ I do not publish my Tailscale addresses, tailnet name or device names.
 - Dockge and Homepage mount the Docker socket (Homepage read-only). That is effectively root-level access to the server, so who can reach them matters.
 - Tailscale adds its own firewall rules, and by default they accept traffic that arrives over the tailnet. So my `ufw` "home network only" rules do not limit devices on my tailnet for host services like SSH. Only my own devices are on it, and the Tailscale account sign-in is protected with 2-Step Verification on the Google account I sign in with.
 - Automatic security updates with `unattended-upgrades`, confirmed with a dry run and the systemd timers. It does not reboot by itself, so I check for a pending reboot.
-- Secrets stay out of the repo. `.gitignore` excludes Kuma's `data/` folder, `.env`, and backup archives, and I check `git ls-files` before every push.
+- Secrets stay out of the repo. `.gitignore` excludes `data/`, `.env`, `letsencrypt/`, `beszel_data/`, and backup archives, and I check `git ls-files` before every push.
 - `scripts/diagnose-and-fix.sh` reads the logs for logins from unknown addresses or keys, failed SSH attempts, and traffic the firewall blocked.
 
 ## If the VAIO goes down
@@ -74,7 +74,7 @@ Recovered by editing the boot entry in GRUB (`init=/bin/bash`), remounting the d
 I had added my user to the `docker` group, but group changes only apply to new login sessions. Logging out and back in fixed it. The server's own console kept the old session, so SSH worked while the console did not.
 
 **5. Uptime Kuma warned it was outdated.**
-I had pinned the `:1` image tag, which is no longer maintained. I backed up the data folder, changed the tag to `:2`, and ran `docker-compose pull` then `up -d`. *Lesson:* `pull` only downloads an image. The container is not replaced until `up -d`, and the container ID changing is the proof. Data survived because it lives in a volume on the host.
+I had pinned the `:1` image tag, which is no longer maintained. I backed up the data folder, changed the tag to `:2`, and ran `docker compose pull` then `up -d`. *Lesson:* `pull` only downloads an image. The container is not replaced until `up -d`, and the container ID changing is the proof. Data survived because it lives in a volume on the host.
 
 **6. Whole-house DNS stopped working when I pointed the router at Pi-hole.**
 Websites failed everywhere. The firewall log (`journalctl -k`, `UFW BLOCK` lines) showed DNS queries to port 53 being dropped. They arrived from the router's own internet address, not from a home address, and my rule only allowed my home network. The blocks stopped once devices got their DNS from Pi-hole directly through its DHCP, with the router's home DHCP switched off. *Lesson:* read the firewall logs before changing a network-wide setting.
@@ -110,13 +110,13 @@ Archives contain password hashes and keys, so they are never committed.
 
 | Script | Purpose |
 |---|---|
-| `test-homelab.sh` | Read-only pass/fail check of the whole setup |
-| `diagnose-and-fix.sh` | Finds network and firewall problems; offers one safe fix with a backup |
-| `network-report.sh` | Read-only snapshot of interfaces, DNS and firewall, secrets masked |
-| `inventory-check.sh` | Read-only list of everything added recently, compared with this README |
-| `harden-docker-ports.sh` | Binds published Docker ports to the home-network address; dry run first, with backup and rollback |
-| `idle-power.sh` | Optional idle power settings, with `--undo` |
-| `backup-homelab.sh` | Backup and test-restore check |
+| `scripts/test-homelab.sh` | Read-only pass/fail check of the whole setup |
+| `scripts/diagnose-and-fix.sh` | Finds network and firewall problems; offers one safe fix with a backup |
+| `scripts/network-report.sh` | Read-only snapshot of interfaces, DNS and firewall, secrets masked |
+| `scripts/inventory-check.sh` | Read-only list of everything added recently, compared with this README |
+| `scripts/harden-docker-ports.sh` | Binds published Docker ports to the home-network address; dry run first, with backup and rollback |
+| `scripts/idle-power.sh` | Optional idle power settings, with `--undo` |
+| `scripts/backup-homelab.sh` | Backup and test-restore check |
 
 All are run with `sudo bash <script>` on the server. Read a script before running it.
 
@@ -143,7 +143,7 @@ All are run with `sudo bash <script>` on the server. Read a script before runnin
 
 ## How I built this
 
-I used an AI assistant (Claude) for guidance and to draft the scripts. I ran every command myself, read the output, and debugged what went wrong. The problems above are mine.
+I used an AI assistant for guidance and to draft the scripts. I ran every command myself, read the output, and debugged what went wrong. The problems above are mine.
 
 ## License
 

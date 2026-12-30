@@ -53,7 +53,7 @@ fi
 # 2. Ethernet link drops
 say
 say "--- 2. Ethernet link drops since this boot ---"
-DROPS="$(journalctl -k -b 2>/dev/null | grep -c "${ETH:-enp}.*Link is Down")"
+DROPS="$(journalctl -k -b 2>/dev/null | grep -c "${ETH:-enp}.*Link is Down" || true)"
 say "       Link-down events: $DROPS"
 if [ "$DROPS" -gt 1 ]; then
   find_look "The cable link dropped $DROPS times. Reseat the cable or try another cable or router port."
@@ -64,14 +64,18 @@ fi
 # 3. DNS queries blocked from outside the home network
 say
 say "--- 3. DNS questions the firewall blocked (last 24h) ---"
-BLOCKED="$(journalctl -k --since '24 hours ago' 2>/dev/null | grep 'UFW BLOCK' | grep -E 'DPT=53 ' | grep -v "SRC=${LAN//./\\.}")"
-NBLOCKED="$(echo "$BLOCKED" | grep -c 'UFW BLOCK')"
+BLOCKED="$(journalctl -k --since '24 hours ago' 2>/dev/null | grep 'UFW BLOCK' | grep -E 'DPT=53 ' | grep -v "SRC=${LAN//./\\.}" || true)"
+if [ -n "$BLOCKED" ]; then
+  NBLOCKED="$(printf '%s\n' "$BLOCKED" | grep -c 'UFW BLOCK')"
+else
+  NBLOCKED=0
+fi
 say "       Blocked DNS questions from non-home addresses: $NBLOCKED"
 if [ "$NBLOCKED" -gt 0 ]; then
   say "       From (address, count):"
-  echo "$BLOCKED" | grep -oE 'SRC=[0-9.]+' | sort | uniq -c | sed 's/^/         /' | tee -a "$REPORT"
-  say "       First: $(echo "$BLOCKED" | head -1 | awk '{print $1, $2, $3}')"
-  say "       Last:  $(echo "$BLOCKED" | tail -1 | awk '{print $1, $2, $3}')"
+  printf '%s\n' "$BLOCKED" | grep -oE 'SRC=[0-9.]+' | sort | uniq -c | sed 's/^/         /' | tee -a "$REPORT"
+  say "       First: $(printf '%s\n' "$BLOCKED" | head -1 | awk '{print $1, $2, $3}')"
+  say "       Last:  $(printf '%s\n' "$BLOCKED" | tail -1 | awk '{print $1, $2, $3}')"
   find_look "This matches the router forwarding the house's DNS to the VAIO under its own internet address. Put the router DNS back to its old values."
 else
   find_ok "No DNS questions blocked from outside your home network"
@@ -108,7 +112,7 @@ ufw status numbered | sed 's/^/       /' | tee -a "$REPORT"
 HAS_SSH=0
 ufw status | grep -qE "^22/tcp.*ALLOW.*192\.168\.1\.0/24" && HAS_SSH=1
 [ "$HAS_SSH" -eq 1 ] && find_ok "SSH is allowed from your home network" || find_look "No LAN-only SSH rule found. Do NOT change the firewall until this is fixed."
-DHCP_RULES="$(ufw status | grep -cE '^67/udp')"
+DHCP_RULES="$(ufw status | grep -cE '^67/udp' || true)"
 if [ "$DHCP_RULES" -gt 0 ] && [ "$DHCP" = "true" ]; then
   find_ok "The 67/udp rule(s) are needed: Pi-hole is the DHCP server"
 elif [ "$DHCP_RULES" -gt 0 ]; then
@@ -125,18 +129,18 @@ fi
 # 6. Who logged in
 say
 say "--- 6. SSH logins today ---"
-ACC="$(journalctl -u ssh --since today 2>/dev/null | grep 'Accepted')"
+ACC="$(journalctl -u ssh --since today 2>/dev/null | grep 'Accepted' || true)"
 if [ -n "$ACC" ]; then
-  echo "$ACC" | grep -oE 'Accepted [a-z]+ for [a-z]+ from [0-9a-f.:]+' | sort | uniq -c | sed 's/^/       /' | tee -a "$REPORT"
-  if echo "$ACC" | grep -q 'Accepted password'; then
+  printf '%s\n' "$ACC" | grep -oE 'Accepted [a-z]+ for [a-z]+ from [0-9a-f.:]+' | sort | uniq -c | sed 's/^/       /' | tee -a "$REPORT"
+  if printf '%s\n' "$ACC" | grep -q 'Accepted password'; then
     find_look "A password login was accepted. Password login should be off."
   fi
-  if echo "$ACC" | grep 'Accepted publickey' | grep -vq "$MY_KEY"; then
+  if printf '%s\n' "$ACC" | grep 'Accepted publickey' | grep -vq "$MY_KEY"; then
     find_look "A login used a key that is NOT your Windows key. Check ~/.ssh/authorized_keys."
   else
     find_ok "Every key login used your Windows key"
   fi
-  if echo "$ACC" | grep -oE 'from [0-9.]+' | grep -qv "from ${LAN//./\\.}"; then
+  if printf '%s\n' "$ACC" | grep -oE 'from [0-9.]+' | grep -qv "from ${LAN//./\\.}"; then
     find_look "A login came from outside your home network."
   fi
 else
@@ -172,8 +176,11 @@ if [ "$DHCP_RULES" -gt 0 ] && [ "$DHCP" != "true" ]; then
       BK="$USER_HOME/ufw-backup-$(date +%F-%H%M)"
       mkdir -p "$BK" && cp /etc/ufw/user.rules /etc/ufw/user6.rules "$BK"/ && chown -R "$USER_NAME" "$BK"
       say "       Backed up the rules to $BK"
-      # Delete by rule text, not by number, so numbering can't shift under us.
-      ufw delete allow in on "$ETH" to any port 67 proto udp >/dev/null 2>&1
+      # Delete matching 67/udp rules from highest rule number to lowest so indices don't shift
+      mapfile -t NUMS < <(ufw status numbered | awk '/67\/udp/ {match($0, /^\[ *([0-9]+)\]/, a); if (a[1]) print a[1]}' | sort -rn)
+      for n in "${NUMS[@]}"; do
+        yes | ufw delete "$n" >/dev/null 2>&1
+      done
       # Re-check that SSH is still allowed.
       if ufw status | grep -qE "^22/tcp.*ALLOW.*192\.168\.1\.0/24"; then
         say "[ OK ] SSH rule still present."

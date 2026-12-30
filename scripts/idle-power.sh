@@ -28,7 +28,7 @@ if [ "$1" = "--undo" ]; then
   rm -f "$UNIT" "$SCRIPT"
   systemctl daemon-reload
   command -v rfkill >/dev/null && { rfkill unblock wifi; rfkill unblock bluetooth; }
-  setterm --blank 0 --powerdown 0 < /dev/tty1 > /dev/tty1 2>/dev/null
+  setterm --blank 0 --powerdown 0 < /dev/tty1 > /dev/tty1 2>/dev/null || true
   for d in /sys/bus/pci/devices/*; do
     [ "$(cat "$d/vendor" 2>/dev/null)" = "0x1002" ] && echo on > "$d/power/control" 2>/dev/null
   done
@@ -61,7 +61,7 @@ $1"; }
 echo "=== Offer 1: turn the screen off when idle ==="
 echo "Blanks the console after 1 minute. Any key wakes it. Safe: SSH is unaffected."
 if ask "Apply?"; then
-  add "setterm --blank 1 --powerdown 1 --term linux < /dev/tty1 > /dev/tty1 2>/dev/null"
+  add "setterm --blank 1 --powerdown 1 --term linux < /dev/tty1 > /dev/tty1 2>/dev/null || true"
 fi
 
 echo
@@ -77,7 +77,7 @@ echo
 echo "=== Offer 3: audio chip power saving ==="
 echo "A server has no use for sound. Harmless."
 if [ -w /sys/module/snd_hda_intel/parameters/power_save ] && ask "Apply?"; then
-  add "echo 1 > /sys/module/snd_hda_intel/parameters/power_save"
+  add "[ -w /sys/module/snd_hda_intel/parameters/power_save ] && echo 1 > /sys/module/snd_hda_intel/parameters/power_save"
 fi
 
 echo
@@ -89,7 +89,7 @@ echo "The BIOS option to disable the discrete GPU is the better fix."
 if ask "Try it?"; then
   for d in /sys/bus/pci/devices/*; do
     if [ "$(cat "$d/vendor" 2>/dev/null)" = "0x1002" ]; then
-      add "echo auto > $d/power/control"
+      add "[ -w \"$d/power/control\" ] && echo auto > \"$d/power/control\""
     fi
   done
 fi
@@ -102,7 +102,7 @@ for b in /sys/class/power_supply/BAT*; do [ -e "$b/charge_control_end_threshold"
 if [ "$BATOK" -eq 1 ]; then
   if ask "Apply?"; then
     for b in /sys/class/power_supply/BAT*; do
-      [ -e "$b/charge_control_end_threshold" ] && add "echo 80 > $b/charge_control_end_threshold"
+      [ -e "$b/charge_control_end_threshold" ] && add "[ -w \"$b/charge_control_end_threshold\" ] && echo 80 > \"$b/charge_control_end_threshold\""
     done
   fi
 else
